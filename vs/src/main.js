@@ -1,5 +1,4 @@
 import './style.css'
-
 import { tracks } from './tracks.js'
 import { createTrackEngine } from './trackEngine.js'
 
@@ -15,21 +14,21 @@ const CAR_TIERS = [
   { minLvl: 70, name: 'Ferrari', rank: 'S+', bg: '#210333', img: './car-70.png', carColor: '#ffab91' },
 ]
 
+
 // Стандартні значення нової гри
 const defaultGameState = {
   carLvl: 1,
   trackLvl: 1,
-
   speed: 0,
-  maxSpeed: 150,
-  clickBoost: 15,
-
+  maxSpeed: 60,
+  clickBoost: 10,
   position: 0,
   money: 0,
   musicEnabled: true,
-
   botDifficulty: 'easy',
   botCooldownEnd: 0,
+  secretBushCooldownEnd: 0,
+  secretBushFound: false,
 }
 
 const BOT_DIFFICULTIES = {
@@ -41,33 +40,36 @@ const BOT_DIFFICULTIES = {
 const MATCH_DURATION = 120
 const COOLDOWN_DURATION = 300
 const LOSE_PENALTY = 250
+const SECRET_BUSH_REWARD = 15000
+const SECRET_BUSH_COOLDOWN = 20 * 60 * 1000
 
 function loadGame() {
   const savedGame = localStorage.getItem('carRacingSave')
-
   if (savedGame) {
     try {
       const parsed = JSON.parse(savedGame)
+      const lvl = Math.min(70, Math.max(1, Number(parsed.carLvl) || 1))
       return {
         ...defaultGameState,
         ...parsed,
-        carLvl: Math.min(70, Math.max(1, Number(parsed.carLvl) || 1)),
+        carLvl: lvl,
         speed: 0,
-        clickBoost: Number.isFinite(parsed.clickBoost) ? parsed.clickBoost : 15,
+        maxSpeed: 60 + (lvl - 1) * 20,
+        clickBoost: 10 + (lvl - 1) * 8,
         position: Number.isFinite(parsed.position) ? parsed.position : 0,
         money: Number.isFinite(parsed.money) ? parsed.money : 0,
         botCooldownEnd: Number(parsed.botCooldownEnd) || 0,
+        secretBushCooldownEnd: Number(parsed.secretBushCooldownEnd) || 0,
+        secretBushFound: Boolean(parsed.secretBushFound),
       }
     } catch (error) {
       console.error('Помилка завантаження збереження:', error)
     }
   }
-
   return { ...defaultGameState }
 }
 
 const gameState = loadGame()
-
 let isMatchActive = false
 let matchTimeLeft = MATCH_DURATION
 let playerLaps = 0
@@ -100,166 +102,131 @@ function getCarImageUrl(relativePath) {
 }
 
 document.querySelector('#app').innerHTML = `
-<div class="layout">
-  <aside class="sidebar">
-    <div class="top-bar">
-      <div class="top-left-controls">
-        <button id="helpBtn" title="Character Goal"><span class="help-icon">?</span></button>
-        <button id="resetBtn" title="Reset Progress"><span class="reset-icon">↻</span></button>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="top-bar">
+        <div class="top-left-controls">
+          <button id="helpBtn" title="Character Goal"><span class="help-icon">?</span></button>
+          <button id="resetBtn" title="Reset Progress"><span class="reset-icon">↻</span></button>
+        </div>
+        <button id="toggleMusic">Music: OFF</button>
       </div>
-      <button id="toggleMusic">Music: OFF</button>
-    </div>
 
-    <div id="storyBox" class="story-popup hidden">
-      Your goal is to earn <strong>1,000,000</strong> in a small, unpopular business: <strong>racing</strong>.
-    </div>
-
-    <div class="title-wrapper">
-      <div class="racing-stripe"></div>
-      <h1>🏁 Salon Falyali 🏁</h1>
-      <div class="racing-stripe"></div>
-    </div>
-
-    <div class="stats-box">
-      <p>💰 Money: <span id="money">0</span></p>
-      <p>🏎️ Speed: <span id="speed">0</span> km/h</p>
-    </div>
-
-    <div id="matchPanel" class="match-panel hidden">
-      <div class="match-timer">⏱️ Time: <span id="matchTimer">02:00</span></div>
-      <div class="match-laps">
-        <span>🔴 You: <strong id="playerLaps">0</strong> laps</span>
-        <span>🔵 Bot: <strong id="botLaps">0</strong> laps</span>
+      <div id="storyBox" class="story-popup hidden">
+        Your goal is to earn <strong>1,000,000</strong> in a small, unpopular business: <strong>racing</strong>.
       </div>
-    </div>
 
-    <button id="accelerate">⚡ Accelerate</button>
-
-    <button id="upgradeCar">🔧 Upgrade Car (20)</button>
-
-    <button id="upgradeTrack">🛣️ Upgrade Track (40)</button>
-
-    <button id="openIndexBtn">📋 Car Index</button>
-
-    <button id="toggleBotBtn">🤖 Start Bot Match (2m)</button>
-
-    <div id="botDifficultyBox" class="bot-difficulty-box">
-      <button class="diff-btn" data-diff="easy">Easy (+100)</button>
-      <button class="diff-btn" data-diff="medium">Medium (+350)</button>
-      <button class="diff-btn" data-diff="hard">Hard (+500)</button>
-    </div>
-  </aside>
-
-  <main class="main-content">
-    <!-- Приліплений аркуш паперу зі зменшеним лічильником рівня у верхньому лівому куті -->
-    <div id="carLevelPaper" class="sticky-level-paper">
-      <div class="sticky-tape"></div>
-      <div class="sticky-lvl-row">Lvl <span id="carLvlDisplay">1</span>/70</div>
-      <div class="sticky-rank-row">Rank: <span id="paperRankBadge" class="paper-rank-pill">F</span></div>
-    </div>
-
-    <div id="carShowcaseCard" class="car-showcase-card">
-      <img id="carShowcaseImg" src="" alt="Car Preview" />
-      <div class="car-showcase-info">
-        <div class="showcase-lvl">Level <span id="showcaseLvl">1</span></div>
-        <div class="showcase-name">Car: <span id="showcaseName">BMW</span></div>
-        <div class="showcase-rank" id="showcaseRank">F</div>
+      <div class="title-wrapper">
+        <div class="racing-stripe"></div>
+        <h1>🏁 Salon Falyali 🏁</h1>
+        <div class="racing-stripe"></div>
       </div>
-    </div>
 
-    <svg id="track" viewBox="0 0 800 500">
-      <g id="decorations">
-        <circle cx="95" cy="95" r="22" fill="#4caf50" opacity="0.85"/>
-        <circle cx="115" cy="110" r="16" fill="#388e3c" opacity="0.9"/>
+      <div class="stats-box">
+        <p>💰 Money: <span id="money">0</span></p>
+        <p>🏎️ Speed: <span id="speed">0</span> km/h</p>
+      </div>
 
-        <circle cx="705" cy="110" r="24" fill="#4caf50" opacity="0.85"/>
-        <circle cx="685" cy="95" r="15" fill="#66bb6a" opacity="0.9"/>
+      <div id="matchPanel" class="match-panel hidden">
+        <div class="match-timer">⏱️ Time: <span id="matchTimer">02:00</span></div>
+        <div class="match-laps">
+          <span>🔴 You: <strong id="playerLaps">0</strong> laps</span>
+          <span>🔵 Bot: <strong id="botLaps">0</strong> laps</span>
+        </div>
+      </div>
 
-        <circle cx="110" cy="410" r="20" fill="#4caf50" opacity="0.85"/>
-        <circle cx="690" cy="400" r="25" fill="#388e3c" opacity="0.85"/>
-        <circle cx="715" cy="385" r="16" fill="#66bb6a" opacity="0.9"/>
-      </g>
+      <button id="accelerate">⚡ Accelerate</button>
+      <button id="upgradeCar">🔧 Upgrade Car</button>
+      <button id="upgradeTrack">🛣️ Upgrade Track</button>
+      <button id="openIndexBtn">📋 Car Index</button>
+      <button id="toggleBotBtn">🤖 Start Bot Match (2m)</button>
 
-      <path
-        id="road-curb"
-        fill="none"
-        stroke="#ff3333"
-        stroke-width="28"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
+      <div id="botDifficultyBox" class="bot-difficulty-box">
+        <button class="diff-btn" data-diff="easy">Easy (+100)</button>
+        <button class="diff-btn" data-diff="medium">Medium (+350)</button>
+        <button class="diff-btn" data-diff="hard">Hard (+500)</button>
+      </div>
+    </aside>
 
-      <path
-        id="road"
-        fill="none"
-        stroke="#444455"
-        stroke-width="23"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
+    <main class="main-content">
+      <div id="carLevelPaper" class="sticky-level-paper">
+        <div class="sticky-tape"></div>
+        <div class="sticky-lvl-row">Lvl <span id="carLvlDisplay">1</span>/70</div>
+        <div class="sticky-rank-row">Rank: <span id="paperRankBadge" class="paper-rank-pill">F</span></div>
+      </div>
 
-      <path
-        id="lane-divider"
-        fill="none"
-        stroke="#8585ff"
-        stroke-width="1.2"
-        stroke-dasharray="6 8"
-        opacity="0.45"
-        style="display: none;"
-      />
-
-      <path
-        id="bot-road"
-        fill="none"
-        stroke="#00b0ff"
-        stroke-width="1.5"
-        stroke-dasharray="4 6"
-        opacity="0.55"
-        style="display: none;"
-      />
-
-      <g id="bot-car-group" style="display: none;">
-        <rect x="-7" y="-8" width="4" height="3" rx="1" fill="#111"/>
-        <rect x="3" y="-8" width="4" height="3" rx="1" fill="#111"/>
-        <rect x="-7" y="5" width="4" height="3" rx="1" fill="#111"/>
-        <rect x="3" y="5" width="4" height="3" rx="1" fill="#111"/>
-        <rect x="-9" y="-5" width="18" height="10" rx="4" fill="#00b0ff" stroke="#1f1f3d" stroke-width="1.5"/>
-        <circle cx="0" cy="0" r="2.5" fill="#ffffff"/>
-      </g>
-
-      <g id="car-group">
-        <rect x="-7" y="-8" width="4" height="3" rx="1" fill="#111"/>
-        <rect x="3" y="-8" width="4" height="3" rx="1" fill="#111"/>
-        <rect x="-7" y="5" width="4" height="3" rx="1" fill="#111"/>
-        <rect x="3" y="5" width="4" height="3" rx="1" fill="#111"/>
-        <rect id="player-car-body" x="-9" y="-5" width="18" height="10" rx="4" fill="#ff3333" stroke="#1f1f3d" stroke-width="1.5"/>
-        <circle cx="0" cy="0" r="2.5" fill="#1f1f3d"/>
-      </g>
-    </svg>
-  </main>
-
-  <div id="indexModal" class="index-overlay hidden">
-    <div class="index-modal-card">
-      <button id="closeIndexBtn" class="close-x-btn" title="Close">✕</button>
-      <h2 class="index-modal-title">🏎️ Car Index (Levels 1–70)</h2>
-      <div id="indexGrid" class="index-grid"></div>
-    </div>
-  </div>
-
-  <div id="matchResultModal" class="result-overlay hidden">
-    <div class="result-card">
-      <h2 id="resultTitle">Victory!</h2>
-      <p id="resultScore">You: 0 laps — Bot: 0 laps</p>
-      <p id="resultMoney" class="result-money">+500 💰</p>
-      <p class="cooldown-note">Bot cooldown: 5 minutes</p>
-      <button id="closeResultBtn">Continue</button>
-    </div>
-  </div>
+<div id="secretHintPaper" class="sticky-hint-paper">
+  <div class="sticky-tape"></div>
+  <div>🌿 One of the bushes holds a secret...</div>
 </div>
+
+      <div id="carShowcaseCard" class="car-showcase-card">
+        <img id="carShowcaseImg" src="" alt="Car Preview" />
+        <div class="car-showcase-info">
+          <div class="showcase-lvl">Level <span id="showcaseLvl">1</span></div>
+          <div class="showcase-name">Car: <span id="showcaseName">BMW</span></div>
+          <div class="showcase-rank" id="showcaseRank">F</div>
+        </div>
+      </div>
+
+      <svg id="track" viewBox="0 0 800 500">
+        <g id="decorations">
+          <circle cx="95" cy="95" r="22" fill="#4caf50" opacity="0.85"/>
+          <circle cx="115" cy="110" r="16" fill="#388e3c" opacity="0.9"/>
+          <circle cx="705" cy="110" r="24" fill="#4caf50" opacity="0.85"/>
+          <circle cx="685" cy="95" r="15" fill="#66bb6a" opacity="0.9"/>
+          <circle cx="110" cy="410" r="20" fill="#4caf50" opacity="0.85"/>
+          <rect id="secretBushBtn" x="95" y="395" width="30" height="30" fill="#4caf50" opacity="0.85" style="cursor: pointer;" />
+          <circle cx="690" cy="400" r="25" fill="#388e3c" opacity="0.85"/>
+          <circle cx="715" cy="385" r="16" fill="#66bb6a" opacity="0.9"/>
+        </g>
+
+        <path id="road-curb" fill="none" stroke="#ff3333" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" />
+        <path id="road" fill="none" stroke="#444455" stroke-width="23" stroke-linecap="round" stroke-linejoin="round" />
+        <path id="lane-divider" fill="none" stroke="#8585ff" stroke-width="1.2" stroke-dasharray="6 8" opacity="0.45" style="display: none;" />
+        <path id="bot-road" fill="none" stroke="#00b0ff" stroke-width="1.5" stroke-dasharray="4 6" opacity="0.55" style="display: none;" />
+
+        <g id="bot-car-group" style="display: none;">
+          <rect x="-7" y="-8" width="4" height="3" rx="1" fill="#111"/>
+          <rect x="3" y="-8" width="4" height="3" rx="1" fill="#111"/>
+          <rect x="-7" y="5" width="4" height="3" rx="1" fill="#111"/>
+          <rect x="3" y="5" width="4" height="3" rx="1" fill="#111"/>
+          <rect x="-9" y="-5" width="18" height="10" rx="4" fill="#00b0ff" stroke="#1f1f3d" stroke-width="1.5"/>
+          <circle cx="0" cy="0" r="2.5" fill="#ffffff"/>
+        </g>
+
+        <g id="car-group">
+          <rect x="-7" y="-8" width="4" height="3" rx="1" fill="#111"/>
+          <rect x="3" y="-8" width="4" height="3" rx="1" fill="#111"/>
+          <rect x="-7" y="5" width="4" height="3" rx="1" fill="#111"/>
+          <rect x="3" y="5" width="4" height="3" rx="1" fill="#111"/>
+          <rect id="player-car-body" x="-9" y="-5" width="18" height="10" rx="4" fill="#ff3333" stroke="#1f1f3d" stroke-width="1.5"/>
+          <circle cx="0" cy="0" r="2.5" fill="#1f1f3d"/>
+        </g>
+      </svg>
+    </main>
+
+    <div id="indexModal" class="index-overlay hidden">
+      <div class="index-modal-card">
+        <button id="closeIndexBtn" class="close-x-btn" title="Close">✕</button>
+        <h2 class="index-modal-title">🏎️ Car Index (Levels 1–70)</h2>
+        <div id="indexGrid" class="index-grid"></div>
+      </div>
+    </div>
+
+    <div id="matchResultModal" class="result-overlay hidden">
+      <div class="result-card">
+        <h2 id="resultTitle">Victory!</h2>
+        <p id="resultScore">You: 0 laps — Bot: 0 laps</p>
+        <p id="resultMoney" class="result-money">+500 💰</p>
+        <p class="cooldown-note">Bot cooldown: 5 minutes</p>
+        <button id="closeResultBtn">Continue</button>
+      </div>
+    </div>
+  </div>
 `
 
 let selectedTrack = structuredClone(tracks[0])
-
 const road = document.querySelector('#road')
 const roadCurb = document.querySelector('#road-curb')
 const laneDivider = document.querySelector('#lane-divider')
@@ -270,7 +237,6 @@ const botCarGroup = document.querySelector('#bot-car-group')
 const svg = document.querySelector('#track')
 
 svg.setAttribute('viewBox', selectedTrack.viewBox)
-
 road.setAttribute('d', selectedTrack.path)
 roadCurb.setAttribute('d', selectedTrack.path)
 laneDivider.setAttribute('d', selectedTrack.path)
@@ -280,31 +246,25 @@ const trackEngine = createTrackEngine(road)
 function buildParallelLanePath(sourceEngine, offsetDistance) {
   const steps = 180
   const points = []
-
   for (let i = 0; i < steps; i++) {
     const t = i / steps
     const tPrev = (t - 0.015 + 1) % 1
     const tNext = (t + 0.015) % 1
 
-    const p = sourceEngine.getPoint(t)
-    const pPrev = sourceEngine.getPoint(tPrev)
-    const pNext = sourceEngine.getPoint(tNext)
-
-    const dx = pNext.x - pPrev.x
-    const dy = pNext.y - pPrev.y
-    const len = Math.hypot(dx, dy) || 1
-
-    const nx = -dy / len
-    const ny = dx / len
-
-    points.push({
-      x: Number((p.x + nx * offsetDistance).toFixed(2)),
-      y: Number((p.y + ny * offsetDistance).toFixed(2)),
-    })
-  }
-
-  let d = 'M ' + points[0].x + ' ' + points[0].y
-
+const p = sourceEngine.getPoint(t)
+const pPrev = sourceEngine.getPoint(tPrev)
+const pNext = sourceEngine.getPoint(tNext)
+const dx = pNext.x - pPrev.x
+const dy = pNext.y - pPrev.y
+const len = Math.hypot(dx, dy) || 1
+const nx = -dy / len
+const ny = dx / len
+points.push({
+x: Number((p.x + nx * offsetDistance).toFixed(2)),
+y: Number((p.y + ny * offsetDistance).toFixed(2)),
+})
+}
+let d = 'M ' + points[0].x + ' ' + points[0].y
 for (let i = 1; i < points.length; i++) {
 d += ' L ' + points[i].x + ' ' + points[i].y
 }
@@ -338,8 +298,10 @@ const closeResultBtn = document.querySelector('#closeResultBtn')
 const helpBtn = document.querySelector('#helpBtn')
 const resetBtn = document.querySelector('#resetBtn')
 const storyBox = document.querySelector('#storyBox')
+const secretBushBtn = document.querySelector('#secretBushBtn')
+const secretHintPaper = document.querySelector('#secretHintPaper')
 const clickSound = new Audio(
-new URL('./wii-keyboard-click-3.mp3', import.meta.url).href
+new URL('./', import.meta.url).href
 )
 const bgMusic = new Audio(
 new URL('./smeshariki-pogonia.mp3', import.meta.url).href
@@ -357,35 +319,32 @@ const card = document.createElement('div')
 card.className = 'index-item-card' + (isUnlocked ? ' unlocked' : ' locked')
 card.style.backgroundColor = tier.bg
 const imgUrl = getCarImageUrl(tier.img)
-card.innerHTML =
-'' +
-'' +
-'' +
-'' +
-'Level ' + tier.minLvl + '' +
-'Car: ' + tier.name + '' +
-'' + tier.rank + '' +
-'' + (isUnlocked ? '✅ Unlocked' : '🔒 Locked') + '' +
-''
+card.innerHTML = `
+  <img src="${imgUrl}" alt="${tier.name}" width="90" height="50" style="object-fit: contain;" />
+  <div class="car-index-level"> Level ${tier.minLvl} </div>
+  <div class="car-index-name"> Car: ${tier.name} </div>
+  <div class="car-index-rank"> ${tier.rank} </div>
+  <div class="car-index-status"> ${isUnlocked ? '✅ Unlocked' : '🔒 Locked'} </div>
+`
+
 indexGrid.appendChild(card)
 })
 }
 openIndexBtn.addEventListener('click', (e) => {
 e.stopPropagation()
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 renderCarIndexGrid()
 indexModal.classList.remove('hidden')
 })
 closeIndexBtn.addEventListener('click', (e) => {
 e.stopPropagation()
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 indexModal.classList.add('hidden')
 })
 function updateCarShowcase() {
 const tier = getCurrentCarTier(gameState.carLvl)
-// Оновлюємо зменшений папірець-лічильник у лівому верхньому куті
 document.querySelector('#carLvlDisplay').textContent = gameState.carLvl
 paperRankBadge.textContent = tier.rank
 paperRankBadge.className = 'paper-rank-pill rank-' + tier.rank.replace('+', 'plus').toLowerCase()
@@ -405,16 +364,25 @@ carShowcaseImg.style.display = 'none'
 }
 }
 if (gameState.carLvl >= 70) {
-upgradeCarButton.textContent = '🔧 Car MAX (70)'
-} else {
+function updateCarStatus() {
+const tier = getCurrentCarTier(gameState.carLvl)
+document.querySelector('#carLvlDisplay').textContent = gameState.carLvl
+paperRankBadge.textContent = tier.rank
+paperRankBadge.className = 'paper-rank-pill rank-' + tier.rank.replace('+', 'plus').toLowerCase()
+playerCarBody.setAttribute('fill', tier.carColor)
+const carPriceTooltip = document.querySelector('#carPriceTooltip')
+const trackPriceTooltip = document.querySelector('#trackPriceTooltip')
+upgradeCarButton.textContent = gameState.carLvl >= 70 ? '🔧 Car MAX' : '🔧 Upgrade Car'
+upgradeTrackButton.textContent = gameState.trackLvl >= 60 ? '🛣️ Track MAX' : '🛣️ Upgrade Track'
+if (carPriceTooltip) {
 const carPrice = 20 * (gameState.carLvl) ** 2
-upgradeCarButton.textContent = '🔧 Upgrade Car (' + carPrice + ')'
+carPriceTooltip.textContent = gameState.carLvl >= 70 ? 'MAX Level' : 'Price: ' + carPrice + ' 💰'
 }
-if (gameState.trackLvl >= 60) {
-upgradeTrackButton.textContent = '🛣️ Track MAX (60)'
-} else {
+if (trackPriceTooltip) {
 const trackPrice = 40 * (gameState.trackLvl) ** 2
-upgradeTrackButton.textContent = '🛣️ Upgrade Track (' + trackPrice + ')'
+trackPriceTooltip.textContent = gameState.trackLvl >= 60 ? 'MAX Level' : 'Price: ' + trackPrice + ' 💰'
+}
+}
 }
 }
 carShowcaseImg.addEventListener('error', () => {
@@ -508,7 +476,7 @@ updateUI()
 toggleBotBtn.addEventListener('click', (e) => {
 e.stopPropagation()
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 startBotMatch()
 })
 diffButtons.forEach((btn) => {
@@ -517,7 +485,7 @@ e.stopPropagation()
 if (isMatchActive) return
 gameState.botDifficulty = btn.dataset.diff
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 updateBotControlsUI()
 saveGame()
 })
@@ -525,7 +493,7 @@ saveGame()
 closeResultBtn.addEventListener('click', (e) => {
 e.stopPropagation()
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 matchResultModal.classList.add('hidden')
 })
 toggleMusicButton.addEventListener('click', (e) => {
@@ -545,13 +513,13 @@ console.warn('Не вдалося запустити музику:', err)
 })
 }
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 saveGame()
 })
 resetBtn.addEventListener('click', (e) => {
 e.stopPropagation()
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 const keepMusic = gameState.musicEnabled
 localStorage.removeItem('carRacingSave')
 Object.assign(gameState, defaultGameState, { musicEnabled: keepMusic })
@@ -570,8 +538,20 @@ updateUI()
 helpBtn.addEventListener('click', (e) => {
 e.stopPropagation()
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 storyBox.classList.toggle('hidden')
+})
+secretBushBtn.addEventListener('click', (e) => {
+e.stopPropagation()
+const now = Date.now()
+if (now < gameState.secretBushCooldownEnd) return
+gameState.money += SECRET_BUSH_REWARD
+gameState.secretBushCooldownEnd = now + SECRET_BUSH_COOLDOWN
+gameState.secretBushFound = true
+clickSound.currentTime = 0
+clickSound.play().catch(() => { })
+updateUI()
+saveGame()
 })
 document.addEventListener('click', () => {
 if (!storyBox.classList.contains('hidden')) {
@@ -581,7 +561,7 @@ if (gameState.musicEnabled && !isMusicPlaying) {
 bgMusic.play().then(() => {
 isMusicPlaying = true
 updateMusicButtonUI(true)
-}).catch(() => {})
+}).catch(() => { })
 }
 })
 function updateCarTransform(element, engine, pos) {
@@ -594,10 +574,13 @@ element.setAttribute(
 )
 }
 function updateUI() {
-document.querySelector('#speed').textContent =
-Math.round(gameState.speed)
-document.querySelector('#money').textContent =
-gameState.money
+document.querySelector('#speed').textContent = Math.round(gameState.speed)
+document.querySelector('#money').textContent = gameState.money
+if (secretHintPaper) {
+secretHintPaper.style.display = gameState.secretBushFound ? 'none' : 'block'
+}
+const isBushReady = Date.now() >= gameState.secretBushCooldownEnd
+secretBushBtn.style.cursor = isBushReady ? 'pointer' : 'default'
 if (isMatchActive) {
 matchTimerEl.textContent = formatSeconds(matchTimeLeft)
 playerLapsEl.textContent = playerLaps
@@ -614,26 +597,26 @@ updateUI()
 accelerateButton.addEventListener('click', () => {
 gameState.speed = Math.min(gameState.maxSpeed, gameState.speed + gameState.clickBoost)
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 updateUI()
 saveGame()
 })
 upgradeCarButton.addEventListener('click', () => {
-let price = 20 * (gameState.carLvl)**2
+let price = 20 * (gameState.carLvl) ** 2
 if (gameState.money >= price && gameState.carLvl < 70) {
 gameState.carLvl += 1
 gameState.money -= price
 gameState.clickBoost += 8
-gameState.maxSpeed += 50
+gameState.maxSpeed += 20
 updateCarShowcase()
 }
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 updateUI()
 saveGame()
 })
 upgradeTrackButton.addEventListener('click', () => {
-let price = 40 * (gameState.trackLvl)**2
+let price = 40 * (gameState.trackLvl) ** 2
 if (gameState.money >= price && gameState.trackLvl < 60) {
 gameState.trackLvl += 1
 gameState.money -= price
@@ -641,7 +624,7 @@ selectedTrack.rewardPerLap += 30
 updateCarShowcase()
 }
 clickSound.currentTime = 0
-clickSound.play().catch(() => {})
+clickSound.play().catch(() => { })
 updateUI()
 saveGame()
 })

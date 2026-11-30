@@ -40,7 +40,7 @@ const BOT_DIFFICULTIES = {
 const MATCH_DURATION = 120
 const COOLDOWN_DURATION = 300
 const LOSE_PENALTY = 250
-const SECRET_BUSH_REWARD = 15000
+const SECRET_BUSH_REWARD = 250000
 const SECRET_BUSH_COOLDOWN = 20 * 60 * 1000
 
 function loadGame() {
@@ -68,6 +68,7 @@ function loadGame() {
   }
   return { ...defaultGameState }
 }
+
 
 const gameState = loadGame()
 let isMatchActive = false
@@ -574,7 +575,7 @@ element.setAttribute(
 )
 }
 function updateUI() {
-document.querySelector('#speed').textContent = Math.round(gameState.speed)
+document.querySelector('#speed').textContent = Math.ceil(gameState.speed)
 document.querySelector('#money').textContent = gameState.money
 if (secretHintPaper) {
 secretHintPaper.style.display = gameState.secretBushFound ? 'none' : 'block'
@@ -602,19 +603,20 @@ updateUI()
 saveGame()
 })
 upgradeCarButton.addEventListener('click', () => {
-let price = 20 * (gameState.carLvl) ** 2
-if (gameState.money >= price && gameState.carLvl < 70) {
-gameState.carLvl += 1
-gameState.money -= price
-gameState.clickBoost += 8
-gameState.maxSpeed += 20
-updateCarShowcase()
-}
-clickSound.currentTime = 0
-clickSound.play().catch(() => { })
-updateUI()
-saveGame()
+  let price = 20 * (gameState.carLvl) ** 2
+  if (gameState.money >= price && gameState.carLvl < 70) {
+    gameState.carLvl += 1
+    gameState.money -= price
+    gameState.clickBoost = 10 + (gameState.carLvl - 1) * 8// Было * 8, стало * 12 — легче набирать макс. скорость
+    gameState.maxSpeed = 60 + (gameState.carLvl - 1) * 20
+    updateCarShowcase()
+  }
+  clickSound.currentTime = 0
+  clickSound.play().catch(() => { })
+  updateUI()
+  saveGame()
 })
+
 upgradeTrackButton.addEventListener('click', () => {
 let price = 40 * (gameState.trackLvl) ** 2
 if (gameState.money >= price && gameState.trackLvl < 60) {
